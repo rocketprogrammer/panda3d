@@ -1698,6 +1698,7 @@ class ShowBase(DirectObject.DirectObject):
         self.dataRoot = NodePath('dataRoot')
         # Cache the node so we do not ask for it every frame
         self.dataRootNode = self.dataRoot.node()
+        self.dataUnused = NodePath('dataUnused')
 
         # Now we have the main trackball & drive interfaces.
         # useTrackball() and useDrive() switch these in and out; only
