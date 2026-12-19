@@ -20,7 +20,7 @@ defaultFontFunc = TextNode.getDefaultFont
 defaultClickSound = None
 defaultRolloverSound = None
 defaultDialogGeom = None
-defaultDialogRelief = PGFrameStyle.TBevelOut
+defaultDialogRelief = None
 drawOrder = 100
 panel = None
 
@@ -146,6 +146,9 @@ def setDefaultFontFunc(newFontFunc):
     defaultFontFunc = newFontFunc
 
 def getDefaultDialogGeom():
+    global defaultDialogGeom
+    if defaultDialogGeom == None:
+        defaultDialogGeom = loader.loadModel('models/gui/dialog_box_gui', okMissing = True)
     return defaultDialogGeom
 
 def getDefaultDialogRelief():
