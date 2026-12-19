@@ -1131,6 +1131,11 @@ class ShowBase(DirectObject.DirectObject):
 
         return self.win is not None
 
+    def isMainWindowOpen(self):
+        if self.win != None:
+            return self.win.isValid()
+        return 0
+
     def openMainWindow(self, *args, **kw):
         """
         Creates the initial, main window for the application, and sets
