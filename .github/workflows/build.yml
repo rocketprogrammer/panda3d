@@ -148,7 +148,8 @@ jobs:
           try {
             $normalizedKey = ($env:SSH_KEY -replace "`r`n", "`n").TrimEnd() + "`n"
             [System.IO.File]::WriteAllText($keyFile, $normalizedKey, (New-Object System.Text.UTF8Encoding($false)))
-            icacls $keyFile /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
+            $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            icacls.exe $keyFile /inheritance:r /grant:r "*${sid}:(R)" | Out-Null
             $localPath = $exe.FullName -replace '\\', '/'
             $batch = @(
               "put `"$localPath`" ${env:REMOTE_DIR}/${target}.tmp",
