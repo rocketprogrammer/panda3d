@@ -363,22 +363,7 @@ class BpDb:
                 pass
 
         # get line number
-        def byteOffsetToLineno(code, byte):
-            # Returns the source line number corresponding to the given byte
-            # offset into the indicated Python code module.
-            import array
-            lnotab = array.array('B', code.co_lnotab)
-            line = code.co_firstlineno
-            for i in range(0, len(lnotab), 2):
-                byte -= lnotab[i]
-                if byte <= 0:
-                    return line
-                line += lnotab[i + 1]
-            return line
-
-        lineNumber = byteOffsetToLineno(primaryFrame.f_code, primaryFrame.f_lasti)
-        # frame = inspect.stack()[frameCount][0]
-        # lineno = byteOffsetToLineno(frame.f_code, frame.f_lasti)
+        lineNumber = primaryFrame.f_lineno
 
         codeInfo = (moduleName, className, lineNumber)
         # self.codeInfoCache[frameInfo] = codeInfo
