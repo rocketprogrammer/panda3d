@@ -28,13 +28,39 @@ jobs:
 
       - name: Build Panda3D
         run: |
-          python makepanda/makepanda.py --git-commit=${{github.sha}} --everything --installer --no-egl --no-gles --no-gles2 --no-opencv --threads=$(nproc)
+          python makepanda/makepanda.py --optimize 4 --git-commit=${{github.sha}} --everything --installer --no-egl --no-gles --no-gles2 --no-opencv --threads=$(nproc)
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: panda3d-linux
           path: panda3d*.deb
+
+      - name: Upload to cPanel (SFTP)
+        if: github.event_name != 'pull_request'
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          REMOTE_DIR: ${{ secrets.CPANEL_REMOTE_DIR }}
+        run: |
+          DEB=$(ls panda3d*.deb | head -n 1)
+          test -n "$DEB" || { echo "No .deb installer found"; exit 1; }
+          TARGET="Panda3D-1.11.0-py3.13-x64-OTP.deb"
+          KEY_FILE=$(mktemp)
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          sftp -i "$KEY_FILE" -P "$SSH_PORT" \
+            -o StrictHostKeyChecking=accept-new \
+            -o BatchMode=yes \
+            -b - "${SSH_USER}@${SSH_HOST}" <<EOF
+          -mkdir ${REMOTE_DIR}/linux
+          put ${DEB} ${REMOTE_DIR}/linux/${TARGET}.tmp
+          -rm ${REMOTE_DIR}/linux/${TARGET}
+          rename ${REMOTE_DIR}/linux/${TARGET}.tmp ${REMOTE_DIR}/linux/${TARGET}
+          EOF
 
   windows:
     name: Build (Windows)
@@ -70,14 +96,72 @@ jobs:
           }
           Move-Item -Path fftw/fftw -Destination thirdparty/win-libs-vc14-x64/fftw -Force
 
+      - name: Cache DirectX SDK installer
+        id: cache-dxsdk
+        uses: actions/cache@v4
+        with:
+          path: DXSDK_Jun10.exe
+          key: dxsdk-jun2010-v1
+
+      - name: Download DirectX SDK (June 2010)
+        if: steps.cache-dxsdk.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          curl.exe -L -o DXSDK_Jun10.exe "https://download.microsoft.com/download/A/E/7/AE743F1F-632B-4809-87A9-AA1BB3458E31/DXSDK_Jun10.exe"
+
+      - name: Install DirectX SDK (June 2010)
+        shell: pwsh
+        run: |
+          $dxsdk = "C:/Program Files (x86)/Microsoft DirectX SDK (June 2010)"
+          if (!(Test-Path "$dxsdk/Include/d3dx9.h")) {
+            Start-Process -FilePath "$PWD\DXSDK_Jun10.exe" -ArgumentList "/U" -Wait
+          }
+          if (!(Test-Path "$dxsdk/Include/d3dx9.h")) { throw "DirectX SDK June 2010 install failed" }
+
       - name: Build Panda3D
         shell: cmd
         run: |
           "thirdparty/win-python3.13-x64/python.exe" -m ensurepip --upgrade
-          "thirdparty/win-python3.13-x64/python.exe" makepanda\makepanda.py --git-commit=${{github.sha}} --everything --installer --msvc-version=14.3 --no-eigen --windows-sdk=10 --no-miles --threads=4
+          "thirdparty/win-python3.13-x64/python.exe" makepanda\makepanda.py --optimize 4 --git-commit=${{github.sha}} --everything --installer --msvc-version=14.3 --no-eigen --windows-sdk=10 --directx-sdk=jun2010 --no-miles --threads=4
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: panda3d-windows
           path: Panda3D-*.exe
+
+      - name: Upload to cPanel (SFTP)
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          REMOTE_DIR: ${{ secrets.CPANEL_REMOTE_DIR }}
+        run: |
+          $exe = Get-ChildItem -Filter "Panda3D-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No .exe installer found" }
+          $target = "Panda3D-1.11.0-py3.13-x64-OTP.exe"
+          $keyFile = Join-Path $env:RUNNER_TEMP "cpanel_sftp_key"
+          $batchFile = Join-Path $env:RUNNER_TEMP "cpanel_sftp_batch"
+          try {
+            $normalizedKey = ($env:SSH_KEY -replace "`r`n", "`n").TrimEnd() + "`n"
+            [System.IO.File]::WriteAllText($keyFile, $normalizedKey, (New-Object System.Text.UTF8Encoding($false)))
+            $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            icacls.exe $keyFile /inheritance:r /grant:r "*${sid}:(R)" | Out-Null
+            $localPath = $exe.FullName -replace '\\', '/'
+            $batch = @(
+              "put `"$localPath`" ${env:REMOTE_DIR}/${target}.tmp",
+              "-rm ${env:REMOTE_DIR}/${target}",
+              "rename ${env:REMOTE_DIR}/${target}.tmp ${env:REMOTE_DIR}/${target}"
+            ) -join "`n"
+            [System.IO.File]::WriteAllText($batchFile, $batch + "`n", (New-Object System.Text.UTF8Encoding($false)))
+            sftp.exe -i $keyFile -P $env:SSH_PORT `
+              -o StrictHostKeyChecking=accept-new `
+              -o BatchMode=yes `
+              -b $batchFile "${env:SSH_USER}@${env:SSH_HOST}"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $keyFile, $batchFile
+          }
